@@ -27,8 +27,12 @@ on:
         type: choice
         options: [small, medium, large]
         default: small
+      sleep_seconds:
+        description: "Extra sleep after log emission, before failure decision (for cancelled-scenario timing)"
+        type: string
+        default: "0"
 
-run-name: "upstream / ${{ inputs.scenario_label }} / jobs=${{ inputs.job_indices }} fail=${{ inputs.fail_indices }} artifact=${{ inputs.upload_artifact }} log=${{ inputs.log_volume }}"
+run-name: "upstream / ${{ inputs.scenario_label }} / jobs=${{ inputs.job_indices }} fail=${{ inputs.fail_indices }} artifact=${{ inputs.upload_artifact }} log=${{ inputs.log_volume }} sleep=${{ inputs.sleep_seconds }}"
 
 jobs:
   synthetic:
@@ -79,6 +83,10 @@ jobs:
           path: artifact/
           retention-days: 1
           if-no-files-found: error
+
+      - name: optional cancellable sleep
+        if: inputs.sleep_seconds != '0'
+        run: sleep "${{ inputs.sleep_seconds }}"
 
       - name: maybe fail
         env:

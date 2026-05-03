@@ -1,0 +1,92 @@
+name: upstream-synthetic
+# Synthetic upstream that fails on demand. Drives the observer.
+# Parameterized via workflow_dispatch inputs so a single repo serves the entire matrix.
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario_label:
+        description: "Free-form label propagated into the run name and logs"
+        type: string
+        default: "happy-path"
+      job_indices:
+        description: "JSON array of job indices to spawn, e.g. [1,2,3]"
+        type: string
+        default: "[1]"
+      fail_indices:
+        description: "JSON array of indices that should fail (subset of job_indices)"
+        type: string
+        default: "[1]"
+      upload_artifact:
+        description: "Whether each job uploads a failure-context artifact"
+        type: choice
+        options: [none, small, medium]
+        default: small
+      log_volume:
+        description: "Volume of log emitted per job"
+        type: choice
+        options: [small, medium, large]
+        default: small
+
+run-name: "upstream / ${{ inputs.scenario_label }} / jobs=${{ inputs.job_indices }} fail=${{ inputs.fail_indices }} artifact=${{ inputs.upload_artifact }} log=${{ inputs.log_volume }}"
+
+jobs:
+  synthetic:
+    name: synthetic-${{ matrix.idx }}
+    strategy:
+      fail-fast: false
+      matrix:
+        idx: ${{ fromJSON(inputs.job_indices) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: emit context
+        run: |
+          echo "scenario_label=${{ inputs.scenario_label }}"
+          echo "matrix.idx=${{ matrix.idx }}"
+          echo "fail_indices=${{ inputs.fail_indices }}"
+
+      - name: emit log volume
+        run: |
+          case "${{ inputs.log_volume }}" in
+            small)  lines=20 ;;
+            medium) lines=2000 ;;
+            large)  lines=80000 ;;
+          esac
+          for i in $(seq 1 "$lines"); do
+            printf 'log line %d for job %s scenario %s timestamp %s\n' \
+              "$i" "${{ matrix.idx }}" "${{ inputs.scenario_label }}" "$(date +%s%N)"
+          done
+
+      - name: stage artifact payload
+        if: inputs.upload_artifact != 'none'
+        run: |
+          mkdir -p artifact
+          case "${{ inputs.upload_artifact }}" in
+            small)  bytes=2048 ;;
+            medium) bytes=524288 ;;
+          esac
+          head -c "$bytes" /dev/urandom | base64 > artifact/data.b64
+          printf '%s\n' "${{ inputs.scenario_label }}" > artifact/scenario.txt
+          printf 'idx=%s bytes=%s\n' "${{ matrix.idx }}" "$bytes" > artifact/meta.txt
+
+      - name: upload artifact
+        if: inputs.upload_artifact != 'none'
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-context-${{ matrix.idx }}
+          path: artifact/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: maybe fail
+        env:
+          FAIL_INDICES: ${{ inputs.fail_indices }}
+          IDX: ${{ matrix.idx }}
+        run: |
+          if printf '%s' "$FAIL_INDICES" | jq -e --argjson i "$IDX" 'any(. == $i)' >/dev/null; then
+            echo "::error::synthetic failure for idx=$IDX scenario=${{ inputs.scenario_label }}"
+            exit 1
+          fi
+          echo "idx=$IDX intentionally passing"

@@ -1,0 +1,38 @@
+name: observer-a1
+# Approach 1: collect via the gh CLI (gh run view, gh run download).
+# Fires on completion of upstream-synthetic; filters out successful re-runs.
+
+on:
+  workflow_run:
+    workflows: ["upstream-synthetic"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  collect:
+    if: ${{ github.event.workflow_run.conclusion != 'success' }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
+      UPSTREAM_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      REPO: ${{ github.repository }}
+      OBSERVER_APPROACH: a1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: collect evidence (gh CLI)
+        run: bash scripts/observe_a1.sh
+
+      - name: upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-a1-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+          path: evidence-out/
+          if-no-files-found: warn
+          retention-days: 1

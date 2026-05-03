@@ -1,0 +1,65 @@
+name: observer-manual
+# Manual replay of the observer scripts against a specified upstream run.
+# Used by the harness for the expired-artifact scenario (delete artifact, then
+# replay the observer so the timing is deterministic instead of racing the
+# auto-triggered workflow_run handler).
+
+on:
+  workflow_dispatch:
+    inputs:
+      approach:
+        description: "Which collector script to run"
+        type: choice
+        options: [a1, a2]
+        default: a1
+      upstream_run_id:
+        description: "ID of the upstream run to observe"
+        type: string
+        required: true
+      upstream_run_attempt:
+        description: "Attempt number of the upstream run"
+        type: string
+        default: "1"
+      upstream_conclusion:
+        description: "Recorded conclusion of the upstream run (failure|cancelled|...)"
+        type: string
+        default: "failure"
+      sleep_seconds:
+        description: "Sleep before collecting (seconds), e.g. to let an external mutation settle"
+        type: string
+        default: "0"
+
+run-name: "observer-manual / ${{ inputs.approach }} / upstream=${{ inputs.upstream_run_id }} attempt=${{ inputs.upstream_run_attempt }}"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      UPSTREAM_RUN_ID: ${{ inputs.upstream_run_id }}
+      UPSTREAM_RUN_ATTEMPT: ${{ inputs.upstream_run_attempt }}
+      UPSTREAM_CONCLUSION: ${{ inputs.upstream_conclusion }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: optional pre-collect sleep
+        run: sleep "${{ inputs.sleep_seconds }}"
+
+      - name: collect
+        env:
+          OBSERVER_APPROACH: ${{ inputs.approach }}
+        run: bash scripts/observe_${{ inputs.approach }}.sh
+
+      - name: upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-${{ inputs.approach }}-manual-${{ inputs.upstream_run_id }}-${{ inputs.upstream_run_attempt }}
+          path: evidence-out/
+          if-no-files-found: warn
+          retention-days: 1
